@@ -1,0 +1,70 @@
+services:
+  db:
+    image: postgres:15-alpine
+    environment:
+      POSTGRES_DB: rop
+      POSTGRES_USER: rop
+      POSTGRES_PASSWORD: rop
+    ports:
+      - '5432:5432'
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+      - ./backend/migrations/001_initial_schema.sql:/docker-entrypoint-initdb.d/001_initial_schema.sql
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U rop -d rop']
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  mock-rms:
+    image: node:20-alpine
+    command: node /app/mock-rms.js
+    volumes:
+      - ./backend/mock-rms.js:/app/mock-rms.js
+    ports:
+      - '3001:3001'
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      DATABASE_URL: postgres://rop:rop@db:5432/rop
+      PORT: 3000
+      NODE_ENV: production
+      RMS_ENDPOINT: http://mock-rms:3001/webhook
+      WEBHOOK_SECRET: ${WEBHOOK_SECRET:-dev-secret}
+    ports:
+      - '3000:3000'
+    depends_on:
+      db:
+        condition: service_healthy
+      mock-rms:
+        condition: service_started
+
+  seed:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    environment:
+      DATABASE_URL: postgres://rop:rop@db:5432/rop
+    command: node dist/seeds/seed.js
+    depends_on:
+      db:
+        condition: service_healthy
+    profiles:
+      - seed
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    environment:
+      BACKEND_URL: http://backend:3000
+    ports:
+      - '5173:5173'
+    depends_on:
+      - backend
+
+volumes:
+  pg_data:
